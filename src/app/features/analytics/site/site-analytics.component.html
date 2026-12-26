@@ -1,0 +1,255 @@
+<nav class="tabs" aria-label="Site analytics views">
+  @for (tab of tabs; track tab.id) {
+    <button type="button" [class.on]="view() === tab.id" [attr.aria-current]="view() === tab.id ? 'page' : null" (click)="show(tab.id)">{{ tab.label }}</button>
+  }
+</nav>
+
+<div class="filters">
+  @if (view() === 'changes') {
+    <span class="meta grow">Each change is compared over its own dates.</span>
+  } @else if (view() !== 'live') {
+    <select class="select" aria-label="Date range" [value]="range()" (change)="setRange($any($event.target).value)">
+      @for (option of ranges; track option.id) { <option [value]="option.id" [selected]="option.id === range()">{{ option.label }}</option> }
+    </select>
+    @if (range() === 'custom') {
+      <input class="input" type="date" aria-label="Start date" [value]="start()" [max]="end()" (change)="start.set($any($event.target).value); load()" />
+      <input class="input" type="date" aria-label="End date" [value]="end()" [min]="start()" (change)="end.set($any($event.target).value); load()" />
+    }
+    <select class="select" aria-label="Device" (change)="device.set($any($event.target).value); load()">
+      <option value="">All devices</option>
+      <option value="desktop">Desktop</option>
+      <option value="mobile">Mobile</option>
+      <option value="tablet">Tablet</option>
+    </select>
+    <select class="select" aria-label="Channel" (change)="channel.set($any($event.target).value); load()">
+      <option value="">All sources</option>
+      @for (name of channelNames; track name) { <option [value]="name">{{ name }}</option> }
+    </select>
+    <label class="check"><input type="checkbox" [checked]="compare()" [disabled]="range() === 'today'" (change)="compare.set(!compare()); load()" /> Compare with previous period</label>
+  } @else {
+    <button type="button" class="btn-secondary" (click)="paused.set(!paused())">{{ paused() ? 'Resume updates' : 'Pause updates' }}</button>
+  }
+  @if (view() !== 'changes') {
+    <button type="button" class="btn-secondary" [disabled]="loading()" (click)="load(true)">{{ loading() ? 'Loading…' : 'Refresh' }}</button>
+  }
+  <button type="button" class="btn-primary prompt" [disabled]="loading()" (click)="openPrompt()">Copy AI Prompt</button>
+</div>
+
+@if (error(); as e) {
+  <div class="panel problem" role="alert">
+    <h3>{{ e.message }}</h3>
+    @if (setupCodes.includes(e.code)) {
+      <p>To connect Google Analytics:</p>
+      <ol>
+        <li>In Google Cloud, enable the Google Analytics Data API and create a service account with a JSON key.</li>
+        <li>In Google Analytics, open Admin, then Property access management, and add the service account's email as a Viewer.</li>
+        <li>In the content-api project, set the secrets GA4_PROPERTY_ID (the numeric ID), GA4_CLIENT_EMAIL and GA4_PRIVATE_KEY.</li>
+      </ol>
+      <p>The exact commands are in content-api/README.md under "Site analytics".</p>
+    }
+  </div>
+}
+
+@if (workspace.error(); as e) { <p class="meta warn" role="alert">{{ workspace.data() ? 'Not saved.' : 'Statuses and changes are unavailable.' }} {{ e }}</p> }
+
+@if (view() === 'changes') {
+  <ga-changes [events]="changeEvents" [issue]="releaseFor()" (copy)="promptForChange($event)" />
+}
+@if (report(); as r) {
+  <p class="meta">
+    @if (r.view === 'live') {
+      Last 30 minutes, updated {{ time(r.fetchedAt) }}. Covers the whole GA4 property and can lag by a few minutes.
+    } @else {
+      {{ date(r.period.start) }}{{ r.period.end === r.period.start ? '' : ' – ' + date(r.period.end) }}@if (r.previousPeriod; as p) {, compared with {{ date(p.start) }}{{ p.end === p.start ? '' : ' – ' + date(p.end) }}}.
+      {{ r.timeZone }} time, fetched {{ time(r.fetchedAt) }}.
+      @if (r.provisional) { Today's figures are still coming in. }
+    }
+    @if (r.cache === 'stale') { <strong>Google Analytics is unavailable, so these are the last saved figures.</strong> }
+  </p>
+  @for (note of notes(); track note) { <p class="meta warn">{{ note }}</p> }
+}
+
+@if (view() === 'focus') {
+  <div class="content">
+    <form class="goal" (submit)="$event.preventDefault(); workspace.saveGoal(goal.value)">
+      <label for="site-goal">Main goal of the site</label>
+      <input #goal id="site-goal" class="input" maxlength="300" placeholder="For example: more tutor requests from class pages" [value]="workspace.data()?.goal ?? ''" [disabled]="!workspace.data()" />
+      <button type="submit" class="btn-secondary" [disabled]="!workspace.data() || !!workspace.busy()">{{ workspace.busy() === 'goal' ? 'Saving…' : 'Save' }}</button>
+    </form>
+    <p class="meta">{{ today() }}</p>
+    <ga-issues [issues]="issues()" (open)="follow($event)" (copy)="promptForIssue($event)" (release)="registerChange($event)" />
+    @if (cleared().length) {
+      <section class="panel">
+        <h3>No longer detected</h3>
+        <p class="meta">You were working on these and this period no longer shows them. Retest before you count them as verified.</p>
+        <ul class="chips">@for (c of cleared(); track c.id) { <li>{{ c.title }} ({{ c.status }})</li> }</ul>
+      </section>
+    }
+    @if (overview(); as d) {
+      <section class="panel"><h3>Site health, measured in visits</h3><ga-technical [total]="d.technical" [parts]="d.technicalPages" /></section>
+    }
+    <ga-site-check />
+  </div>
+}
+
+@if (report() && view() !== 'focus') {
+  <div class="content" [class.busy]="loading()" [attr.aria-busy]="loading()">
+    @if (overview(); as d) {
+      @if (view() === 'overview') {
+        @if (d.totals) { <ga-metrics [metrics]="overviewMetrics()" [compare]="comparing()" /> }
+        <div class="two">
+          <section class="panel">
+            <div class="head"><h3>What to work on</h3><button type="button" class="link" (click)="show('focus')">See all {{ issues().length }}</button></div>
+            <p class="meta">{{ today() }}</p>
+            <ga-issues [issues]="topIssues()" [compact]="true" (open)="follow($event)" (copy)="promptForIssue($event)" />
+          </section>
+          <section class="panel">
+            <div class="head">
+              <h3>Daily trend</h3>
+              <select class="select small" aria-label="Trend metric" (change)="metric.set($any($event.target).value)">
+                <option value="activeUsers">Active users</option>
+                <option value="sessions">Sessions</option>
+                <option value="views">Views</option>
+              </select>
+            </div>
+            <ng-container [ngTemplateOutlet]="trend" [ngTemplateOutletContext]="{ points: d.trends[metric()], label: metricLabels[metric()] }" />
+          </section>
+        </div>
+        <section class="panel">
+          <div class="head"><h3>Top pages</h3><button type="button" class="link" (click)="show('pages')">All pages</button></div>
+          <ga-table [rows]="d.pages" [columns]="topPageColumns" [compare]="comparing()" [clickable]="true" (open)="openPage($event.path)" />
+        </section>
+        @if (d.moving?.length) {
+          <section class="panel">
+            <h3>Biggest changes</h3>
+            <ga-table [rows]="d.moving" [columns]="movingColumns" [compare]="comparing()" [clickable]="true" (open)="openPage($event.path)" />
+          </section>
+        }
+        <div class="two">
+          <section class="panel">
+            <div class="head"><h3>Feature use</h3><button type="button" class="link" (click)="show('events')">All events</button></div>
+            <ga-table [rows]="d.events" [columns]="eventColumns" [compare]="comparing()" [clickable]="true" (open)="openEvent($event.name)" />
+          </section>
+          <section class="panel">
+            <div class="head"><h3>Where visitors come from</h3><button type="button" class="link" (click)="show('acquisition')">Details</button></div>
+            <ga-table [rows]="d.channels" [columns]="channelColumns" [compare]="comparing()" />
+          </section>
+          <section class="panel"><h3>Devices</h3><ga-table [rows]="d.devices" [columns]="deviceColumns" [compare]="comparing()" /></section>
+          <section class="panel"><h3>New and returning visitors</h3><ga-table [rows]="d.audience" [columns]="audienceColumns" [compare]="comparing()" /></section>
+        </div>
+      }
+    }
+
+    @if (pages(); as d) {
+      <section class="panel">
+        <div class="head">
+          <input class="input" type="search" placeholder="Search pages" aria-label="Search pages" [value]="search()" (input)="search.set($any($event.target).value)" />
+          <select class="select" aria-label="Page type" (change)="group.set($any($event.target).value)">
+            <option value="">All page types</option>
+            @for (g of groups(); track g) { <option [value]="g">{{ g }}</option> }
+          </select>
+        </div>
+        <p class="meta">Users, views and time cover every visit to a page. Landing columns cover only sessions that started on it.</p>
+        <ga-table [rows]="filteredPages()" [columns]="pageColumns" [compare]="comparing()" [clickable]="true" empty="No matching pages." (open)="openPage($event.path)" />
+      </section>
+      @if (d.unobserved?.length) {
+        <section class="panel">
+          <h3>Public pages with no recorded views</h3>
+          <p class="meta">This can mean no visits or missing tracking. Google Analytics cannot tell which.</p>
+          <ul class="chips">@for (path of d.unobserved; track path) { <li><a [href]="publicUrl(path)" target="_blank" rel="noopener">{{ path }}</a></li> }</ul>
+        </section>
+      }
+    }
+
+    @if (page(); as d) {
+      <div class="head">
+        <button type="button" class="link" (click)="show('pages')">← All pages</button>
+        @if (publicUrl(d.path); as url) { <a class="link" [href]="url" target="_blank" rel="noopener">Open page ↗</a> }
+      </div>
+      <h2>{{ d.path }} <span class="tag-neutral">{{ d.group }}</span></h2>
+      <ga-metrics [metrics]="pageMetrics()" [compare]="comparing()" />
+      <section class="panel"><h3>Active users per day</h3><ng-container [ngTemplateOutlet]="trend" [ngTemplateOutletContext]="{ points: d.trend, label: 'Active users' }" /></section>
+      @if (d.landing) {
+        <h3>Sessions that started here</h3>
+        <ga-metrics [metrics]="landingMetrics()" [compare]="comparing()" />
+      }
+      <div class="two">
+        <section class="panel"><h3>Events on this page</h3><ga-table [rows]="d.events" [columns]="countColumns" [compare]="comparing()" [clickable]="true" (open)="openEvent($event.name)" /></section>
+        <section class="panel"><h3>Session sources</h3><ga-table [rows]="d.sources" [columns]="viewColumns" [compare]="comparing()" /></section>
+        <section class="panel"><h3>Devices</h3><ga-table [rows]="d.devices" [columns]="viewColumns" [compare]="comparing()" /></section>
+        <section class="panel"><h3>New and returning visitors</h3><ga-table [rows]="d.audience" [columns]="viewColumns" [compare]="comparing()" /></section>
+        <section class="panel"><h3>Errors and speed on this page</h3><ga-technical [total]="d.technical" [parts]="d.technicalDevices" scope="Device" /></section>
+      </div>
+    }
+
+    @if (events(); as d) {
+      <section class="panel">
+        <h3>Feature events</h3>
+        <ga-table [rows]="productEvents()" [columns]="eventColumns" [compare]="comparing()" [clickable]="true" (open)="openEvent($event.name)" />
+      </section>
+      <section class="panel">
+        <h3>What the site can send</h3>
+        <p class="meta">"Not seen" can mean nobody used the feature or that tracking is broken. Trigger it yourself to find out.</p>
+        <ga-table [rows]="d.coverage" [columns]="coverageColumns" />
+      </section>
+      <section class="panel">
+        <h3>Health events</h3>
+        <ga-table [rows]="technicalEvents()" [columns]="eventColumns" [compare]="comparing()" [clickable]="true" empty="None yet. They start once the public site version that sends them is live." (open)="openEvent($event.name)" />
+      </section>
+      <section class="panel">
+        <h3>Automatic Google Analytics events</h3>
+        <ga-table [rows]="automaticEvents()" [columns]="eventColumns" [compare]="comparing()" [clickable]="true" (open)="openEvent($event.name)" />
+      </section>
+    }
+
+    @if (event(); as d) {
+      <div><button type="button" class="link" (click)="show('events')">← All events</button></div>
+      <h2>{{ d.event }}</h2>
+      @if (d.fires) { <p class="meta">Sent when: {{ d.fires }}.</p> }
+      <ga-metrics [metrics]="eventMetrics()" [compare]="comparing()" />
+      <section class="panel"><h3>Events per day</h3><ng-container [ngTemplateOutlet]="trend" [ngTemplateOutletContext]="{ points: d.trend, label: 'Events' }" /></section>
+      <div class="two">
+        <section class="panel"><h3>Pages</h3><ga-table [rows]="d.pages" [columns]="countColumns" [compare]="comparing()" [clickable]="true" (open)="openPage($event.name)" /></section>
+        <section class="panel"><h3>Devices</h3><ga-table [rows]="d.devices" [columns]="countColumns" [compare]="comparing()" /></section>
+      </div>
+    }
+
+    @if (acquisition(); as d) {
+      <p class="meta">Channel, source and campaign describe where each session came from. Locations are approximate.</p>
+      @for (block of acquisitionBlocks; track block.key) {
+        <section class="panel"><h3>{{ block.label }}</h3><ga-table [rows]="d[block.key]" [columns]="sessionColumns" [compare]="comparing()" /></section>
+      }
+      <section class="panel"><h3>New and returning visitors</h3><ga-table [rows]="d.audience" [columns]="audienceColumns" [compare]="comparing()" /></section>
+    }
+
+    @if (journeys(); as d) { <ga-journeys [data]="d" /> }
+
+    @if (live(); as d) {
+      <ga-metrics [metrics]="liveMetrics()" />
+      @if (d.minutes; as minutes) {
+        <section class="panel">
+          <h3>Active users per minute</h3>
+          <div class="bars" role="img" [attr.aria-label]="'Active users in each of the last 30 minutes. Highest: ' + liveMax()">
+            @for (m of minutes; track m.minutesAgo) {
+              <span [title]="format(m.value) + ' users, ' + (m.minutesAgo === 0 ? 'this minute' : m.minutesAgo + ' min ago')"><i [style.height.%]="(m.value ?? 0) / (liveMax() || 1) * 100"></i></span>
+            }
+          </div>
+          <div class="ends" aria-hidden="true"><span>30 min ago</span><span>Highest: {{ liveMax() }}</span><span>Now</span></div>
+        </section>
+      }
+      <div class="two">
+        @for (block of liveBlocks; track block.key) {
+          <section class="panel"><h3>{{ block.label }}</h3><ga-table [rows]="d[block.key]" [columns]="block.columns" empty="No activity in the last 30 minutes." /></section>
+        }
+      </div>
+    }
+  </div>
+} @else if (loading()) {
+  <p class="meta" role="status">Loading site analytics…</p>
+}
+
+<ng-template #trend let-points="points" let-label="label">
+  @if (points) { <ga-trend [points]="points" [label]="label" /> } @else { <p class="meta">Choose at least two days to see a trend.</p> }
+</ng-template>
+
+<ga-prompt-dialog />

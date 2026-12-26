@@ -2,6 +2,7 @@ import { Component, inject, OnInit, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ScheduleService, ScheduleCounts, toISTDateLabel } from '../schedule/schedule.service';
 import { AdminAuthService } from '../../core/services/auth/admin-auth.service';
+import { SiteAnalyticsComponent } from './site/site-analytics.component';
 import { Meeting, sessionState } from '../../models/schedule/meeting.model';
 
 /** IST offset for computing week boundaries */
@@ -18,13 +19,18 @@ function weekStartKey(ms: number): string {
 @Component({
   selector: 'app-analytics',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, SiteAnalyticsComponent],
   template: `
-    <div class="page">
+    <div class="page" [class.wide]="auth.isAdmin()">
       <header class="page-header">
         <h1>Analytics</h1>
-        <p>{{ auth.isAdmin() ? 'Classes scheduled across the platform' : 'Classes you have scheduled' }}</p>
+        <p>{{ auth.isAdmin() ? 'How the public site is used, and classes scheduled across the platform' : 'Classes you have scheduled' }}</p>
       </header>
+
+      @if (auth.isAdmin()) {
+        @defer (on immediate) { <app-site-analytics /> }
+        <h2 class="section-title classes">Classes scheduled</h2>
+      }
 
       <p class="state error" *ngIf="failed()">Couldn't load the counts. Reload to try again.</p>
 
@@ -79,6 +85,7 @@ function weekStartKey(ms: number): string {
   `,
   styles: [`
     .page { max-width: 900px; margin: 0 auto; }
+    .page.wide { max-width: var(--content-max); }
     .page-header { margin-bottom: 24px; }
     h1 { margin: 0; font-size: 22px; font-weight: 700; color: var(--text-primary); }
     .page-header p { margin: 4px 0 0; color: var(--text-muted); font-size: 14px; }
@@ -95,6 +102,7 @@ function weekStartKey(ms: number): string {
 
     .section { margin-top: 32px; }
     .section-title { font-size: 15px; font-weight: 700; color: var(--text-primary); margin: 0 0 14px; }
+    .classes { margin-top: 32px; }
 
     .streak-row {
       display: flex; align-items: center; gap: 16px; padding: 18px 20px;
