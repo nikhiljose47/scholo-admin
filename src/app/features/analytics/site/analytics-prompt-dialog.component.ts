@@ -7,6 +7,7 @@ import { AnalyticsWorkspaceStore, clearedIssues, mergeIssues } from './analytics
 import { GA_STYLES } from './ga-shared.styles';
 import { ChangeReport, HistoricalReport, Issue, SiteReport } from './site-analytics.models';
 import { SiteAnalyticsService } from './site-analytics.service';
+import { WeeklyEvidence } from './weekly-report';
 
 export interface PromptRequest {
   mode: PromptMode;
@@ -16,6 +17,7 @@ export interface PromptRequest {
   report: SiteReport | null;
   issue?: Issue;
   change?: ChangeReport;
+  weekly?: WeeklyEvidence;
 }
 type Reports = Pick<PromptSource, 'overview' | 'page' | 'event' | 'pages' | 'events' | 'journeys'>;
 type Wanted = [view: keyof Reports, extra: Record<string, string>];
@@ -103,7 +105,7 @@ export class AnalyticsPromptDialogComponent {
   private loadId = 0;
 
   protected readonly modes = computed(() => PROMPT_MODES.filter(({ id }) =>
-    id === 'page' ? !!this.reports().page : id === 'event' ? !!this.reports().event : id === 'change' ? !!this.request()?.change : true));
+    id === 'page' ? !!this.reports().page : id === 'event' ? !!this.reports().event : id === 'change' ? !!this.request()?.change : id === 'weekly' ? !!this.request()?.weekly : true));
 
   private readonly result = computed((): { built: BuiltPrompt | null; problem: string } => {
     const request = this.request();
@@ -117,6 +119,7 @@ export class AnalyticsPromptDialogComponent {
     const source: PromptSource = {
       ...reports, workspace, issues, cleared: reports.overview ? clearedIssues(issues, workspace) : [],
       change: this.mode() === 'change' ? request.change ?? null : null,
+      weekly: this.mode() === 'weekly' ? request.weekly ?? null : null,
       selected: issues.find(i => i.id === request.issue?.id) ?? request.issue ?? null,
       filters: { device: request.params['device'] ?? '', channel: request.params['channel'] ?? '' }, failed: this.failed(),
     };

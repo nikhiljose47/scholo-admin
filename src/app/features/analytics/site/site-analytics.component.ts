@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal, viewChild } from '@angular/core';
-import { AnalyticsPromptDialogComponent } from './analytics-prompt-dialog.component';
+import { AnalyticsPromptDialogComponent, PromptRequest } from './analytics-prompt-dialog.component';
 import { PromptMode } from './analytics-prompt';
 import { AnalyticsWorkspaceStore, clearedIssues, mergeIssues } from './analytics-workspace.store';
 import { GaChangesComponent } from './ga-changes.component';
@@ -11,13 +11,16 @@ import { GaSiteCheckComponent } from './ga-site-check.component';
 import { GaColumn, GaTableComponent } from './ga-table.component';
 import { GaTechnicalComponent } from './ga-technical.component';
 import { GaTrendComponent } from './ga-trend.component';
+import { MyScholoComponent } from './my-scholo.component';
 import { formatValue, isFailureEvent, shortDate } from './site-analytics.format';
 import {
   BreakdownRow, ChangeReport, Coverage, EventRow, Issue, LiveItem, PageRow, PageStatus, Pair, ReportView, SessionRow, SiteReport,
 } from './site-analytics.models';
 import { SiteAnalyticsError, SiteAnalyticsService } from './site-analytics.service';
+import { isExternal, trafficNote } from './weekly-report';
 
-type View = ReportView | 'focus' | 'changes';
+type View = ReportView | 'my' | 'focus' | 'changes';
+type Tab = 'my' | 'pages' | 'acquisition' | 'focus' | 'more';
 type TrendMetric = 'activeUsers' | 'sessions' | 'views';
 
 const LIVE_POLL_MS = 60_000;
@@ -40,7 +43,7 @@ const NOTES: Record<string, string> = {
   standalone: true,
   imports: [
     NgTemplateOutlet, AnalyticsPromptDialogComponent, GaChangesComponent, GaIssuesComponent, GaJourneysComponent, GaMetricsComponent, GaSiteCheckComponent,
-    GaTableComponent, GaTechnicalComponent, GaTrendComponent,
+    GaTableComponent, GaTechnicalComponent, GaTrendComponent, MyScholoComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './site-analytics.component.html',
@@ -51,10 +54,14 @@ export class SiteAnalyticsComponent implements OnInit {
   protected readonly workspace = inject(AnalyticsWorkspaceStore);
   private readonly promptDialog = viewChild.required(AnalyticsPromptDialogComponent);
 
-  protected readonly tabs: { id: View; label: string }[] = [
-    { id: 'overview', label: 'Overview' }, { id: 'live', label: 'Live' }, { id: 'pages', label: 'Pages' },
-    { id: 'events', label: 'Events' }, { id: 'acquisition', label: 'Acquisition' }, { id: 'journeys', label: 'Journeys' },
-    { id: 'focus', label: 'Focus & health' }, { id: 'changes', label: 'Changes' },
+  /** More opens on its first view. */
+  protected readonly tabs: { id: Tab; label: string; view: View }[] = [
+    { id: 'my', label: 'My Scholo', view: 'my' }, { id: 'pages', label: 'Pages', view: 'pages' }, { id: 'acquisition', label: 'Acquisition', view: 'acquisition' },
+    { id: 'focus', label: 'Focus & Health', view: 'focus' }, { id: 'more', label: 'More', view: 'overview' },
+  ];
+  protected readonly moreViews: { id: View; label: string }[] = [
+    { id: 'overview', label: 'Detailed overview' }, { id: 'live', label: 'Live' }, { id: 'events', label: 'Events' },
+    { id: 'journeys', label: 'Journeys' }, { id: 'changes', label: 'Changes' },
   ];
   protected readonly ranges = [
     { id: 'today', label: 'Today' }, { id: 'yesterday', label: 'Yesterday' }, { id: '7d', label: 'Last 7 days' },
@@ -64,7 +71,11 @@ export class SiteAnalyticsComponent implements OnInit {
   protected readonly channelNames = ['Direct', 'Organic Search', 'Organic Social', 'Organic Video', 'Referral', 'Email', 'Paid Search', 'Paid Social', 'Unassigned'];
   protected readonly setupCodes = ['NOT_CONFIGURED', 'INVALID_PROPERTY', 'CREDENTIALS_INVALID', 'API_DISABLED', 'PERMISSION_DENIED'];
 
-  protected readonly view = signal<View>('overview');
+  protected readonly view = signal<View>('my');
+  protected readonly tab = computed((): Tab => {
+    const view = this.view();
+    return view === 'page' ? 'pages' : view === 'my' || view === 'pages' || view === 'acquisition' || view === 'focus' ? view : 'more';
+  });
   protected readonly range = signal('7d');
   protected readonly start = signal('');
   protected readonly end = signal('');
@@ -97,7 +108,8 @@ export class SiteAnalyticsComponent implements OnInit {
   protected readonly comparing = computed(() => { const r = this.report(); return !!r && r.view !== 'live' && !!r.previousPeriod; });
   protected readonly notes = computed(() => {
     const r = this.report();
-    return r && r.view !== 'live' ? r.limitations.map(code => NOTES[code]).filter(Boolean) : [];
+    if (!r || r.view === 'live') return [];
+    return [...(isExternal(r.period.start) ? [] : [trafficNote(r.period.start)]), ...r.limitations.map(code => NOTES[code]).filter(Boolean)];
   });
 
   /** Rule findings and failed site checks, with the owner's statuses. Site checks count even when Google Analytics is unavailable. */
@@ -236,8 +248,11 @@ export class SiteAnalyticsComponent implements OnInit {
 
   protected readonly acquisitionBlocks = [
     { key: 'channels', label: 'Channels' }, { key: 'sources', label: 'Source and medium' }, { key: 'campaigns', label: 'Campaigns' },
+    { key: 'cities', label: 'Cities' },
+  ] as const;
+  protected readonly visitorBlocks = [
     { key: 'devices', label: 'Devices' }, { key: 'browsers', label: 'Browsers' }, { key: 'systems', label: 'Operating systems' },
-    { key: 'countries', label: 'Countries' }, { key: 'regions', label: 'Regions' }, { key: 'cities', label: 'Cities' },
+    { key: 'countries', label: 'Countries' }, { key: 'regions', label: 'Regions' },
   ] as const;
   private liveColumns(value: string): GaColumn<LiveItem>[] {
     return [{ label: 'Name', value: r => r.name || '(not set)' }, { label: value, value: r => ({ current: r.value, prior: null }) }];
@@ -275,6 +290,11 @@ export class SiteAnalyticsComponent implements OnInit {
     void this.load();
   }
 
+  /** Event details belong to Events. */
+  protected isOpen(view: View): boolean {
+    return this.view() === view || (this.view() === 'event' && view === 'events');
+  }
+
   protected openPage(path: string): void {
     this.selected = path;
     this.show('page');
@@ -301,6 +321,10 @@ export class SiteAnalyticsComponent implements OnInit {
     const view = this.view();
     const mode: PromptMode = view === 'page' || view === 'event' ? view : view === 'focus' ? 'fix' : view === 'acquisition' ? 'growth' : 'full';
     this.promptDialog().open({ mode, params: this.filters(), report: this.report() });
+  }
+
+  protected openRequest(request: PromptRequest): void {
+    this.promptDialog().open(request);
   }
 
   protected promptForIssue(issue: Issue): void {
@@ -334,8 +358,8 @@ export class SiteAnalyticsComponent implements OnInit {
 
   protected async load(fresh = false): Promise<void> {
     const id = ++this.requestId;
-    if (this.view() === 'changes') {
-      // Changes bring their own periods, so there is no report to load.
+    if (this.view() === 'changes' || this.view() === 'my') {
+      // These load their own periods, so there is no report to load here.
       this.report.set(null);
       this.error.set(null);
       this.loading.set(false);

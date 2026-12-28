@@ -6,8 +6,10 @@
 import {
   BreakdownRow, ChangeReport, EventRow, HistoricalReport, Issue, IssueState, Pair, PageRow, SessionRow, SiteReport, TechnicalSummary, Trend, Workspace,
 } from './site-analytics.models';
+import { trafficNote, WeeklyEvidence } from './weekly-report';
 
 export const PROMPT_MODES = [
+  { id: 'weekly', label: 'Weekly report' },
   { id: 'full', label: 'Full website' },
   { id: 'page', label: 'This page' },
   { id: 'event', label: 'This event' },
@@ -37,6 +39,8 @@ export interface PromptSource {
   events: Of<'events'> | null;
   journeys: Of<'journeys'> | null;
   change: ChangeReport | null;
+  /** The My Scholo week, when the prompt was opened there. */
+  weekly?: WeeklyEvidence | null;
   workspace: Workspace | null;
   issues: Issue[];
   cleared: (IssueState & { id: string })[];
@@ -249,6 +253,7 @@ export function buildPrompt(source: PromptSource, options: PromptOptions, now = 
       ? { weeklyRetention: source.journeys.data.retention.map(r => ({ firstVisitWeekFrom: r.week, activeUsersByWeek: r.users })) } : {}),
     ...(wide && deep && source.pages?.data.unobserved ? { publicPagesWithoutRecordedViews: source.pages.data.unobserved.map(cleanPath) } : {}),
     ...(wide && deep && source.events ? { eventCoverage: source.events.data.coverage.map(c => [c.name, c.fires, c.count]) } : {}),
+    ...(source.weekly ? { weeklyReport: { ...source.weekly, days: source.weekly.days.map(d => clean(d)), trafficQuality: clean(source.weekly.trafficQuality) } } : {}),
     ...(change ? { changeReview: changeRecord(change, withNotes) } : {}),
     missingMeasurements: missing(source, technical ?? null),
   };
@@ -323,6 +328,8 @@ function missing(s: PromptSource, technical: TechnicalSummary | null): string[] 
   if (unseen?.length) out.push(`Expected events not recorded in this period (no use or a tracking problem): ${unseen.join(', ')}.`);
   if (!s.workspace?.goal) out.push('Business goal: not set.');
   out.push('Search rankings, impressions and click-through: Google Search Console is not connected.');
+  const start = (s.overview ?? s.page ?? s.event)?.period.start;
+  if (start) out.push(`Traffic quality: ${trafficNote(start)} Users are browser or account identifiers, not verified people.`);
   out.push('Not collected at all: exact error messages, search terms, and which API failed.');
   return out;
 }
@@ -336,6 +343,7 @@ function serialize(head: Record_, lists: Record<string, Record_[]>, omitted: str
 }
 
 const TASKS: Record<PromptMode, string> = {
+  weekly: 'Review this week: explain the daily figures as far as the evidence allows, then find the best ways to improve discovery, learning engagement and return visits.',
   full: 'Review the whole website: what to fix, improve, promote, measure and leave alone.',
   page: 'Analyse the selected page in depth: why it performs as it does and what to change on it. Use site totals only as context.',
   event: 'Analyse the selected event in depth: whether the feature is found, used and working, and whether the event itself can be trusted.',

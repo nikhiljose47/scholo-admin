@@ -24,17 +24,16 @@ function weekStartKey(ms: number): string {
     <div class="page" [class.wide]="auth.isAdmin()">
       <header class="page-header">
         <h1>Analytics</h1>
-        <p>{{ auth.isAdmin() ? 'How the public site is used, and classes scheduled across the platform' : 'Classes you have scheduled' }}</p>
+        <p>{{ auth.isAdmin() ? 'How Scholo is growing, and what to do next' : 'Classes you have scheduled' }}</p>
       </header>
 
       @if (auth.isAdmin()) {
         @defer (on immediate) { <app-site-analytics /> }
-        <h2 class="section-title classes">Classes scheduled</h2>
       }
 
-      <p class="state error" *ngIf="failed()">Couldn't load the counts. Reload to try again.</p>
+      <p class="state error" *ngIf="!auth.isAdmin() && failed()">Couldn't load the counts. Reload to try again.</p>
 
-      <div class="stats" *ngIf="!failed()">
+      <div class="stats" *ngIf="!auth.isAdmin() && !failed()">
         <div class="stat" *ngFor="let s of stats()">
           <span class="stat-label">{{ s.label }}</span>
           <span class="stat-value">{{ s.value }}</span>
@@ -102,7 +101,6 @@ function weekStartKey(ms: number): string {
 
     .section { margin-top: 32px; }
     .section-title { font-size: 15px; font-weight: 700; color: var(--text-primary); margin: 0 0 14px; }
-    .classes { margin-top: 32px; }
 
     .streak-row {
       display: flex; align-items: center; gap: 16px; padding: 18px 20px;
@@ -157,19 +155,18 @@ export class AnalyticsComponent implements OnInit {
   });
 
   async ngOnInit() {
-    const isAdmin = this.auth.isAdmin();
+    // Admins see class counts in the My Scholo tab.
+    if (this.auth.isAdmin()) return;
     const [countsRes, meetingsRes] = await Promise.all([
       this.schedule.getCounts(),
-      isAdmin
-        ? Promise.resolve({ ok: true as const, data: [] as Meeting[] })
-        : this.schedule.listForCurrentUser(90, 200),
+      this.schedule.listForCurrentUser(90, 200),
     ]);
 
     if (!countsRes.ok || !countsRes.data) return void this.failed.set(true);
     const c: ScheduleCounts = countsRes.data;
     this.stats.update(list => list.map((s, i) => ({ ...s, value: [c.week, c.month, c.total][i] })));
 
-    if (!isAdmin && meetingsRes.ok && meetingsRes.data) {
+    if (meetingsRes.ok && meetingsRes.data) {
       this.pastMeetings.set(meetingsRes.data.filter(m => sessionState(m) === 'past'));
     }
   }

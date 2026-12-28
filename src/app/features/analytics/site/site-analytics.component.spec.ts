@@ -1,6 +1,7 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
+import { ScheduleService } from '../../schedule/schedule.service';
 import { SiteAnalyticsComponent } from './site-analytics.component';
 import { formatDelta, formatValue } from './site-analytics.format';
 import { SiteReport, Workspace } from './site-analytics.models';
@@ -49,12 +50,13 @@ describe('SiteAnalyticsComponent', () => {
       verification: 'Passes', confidence: 'high', sample: 2, rule: 'Failed twice', source: 'Site check', link: { view: 'focus' },
     }],
   };
+  const schedule = { listForCurrentUser: async () => ({ ok: true, data: [] }), getCounts: async () => ({ ok: true, data: { week: 3, month: 9, total: 40 } }) };
   beforeEach(() => { workspace = jasmine.createSpy('workspace').and.resolveTo(empty); });
 
   async function render() {
     TestBed.configureTestingModule({
       imports: [SiteAnalyticsComponent],
-      providers: [provideZonelessChangeDetection(), { provide: SiteAnalyticsService, useValue: { load, workspace } }],
+      providers: [provideZonelessChangeDetection(), { provide: SiteAnalyticsService, useValue: { load, workspace } }, { provide: ScheduleService, useValue: schedule }],
     });
     const fixture = TestBed.createComponent(SiteAnalyticsComponent);
     await fixture.whenStable();
@@ -74,7 +76,10 @@ describe('SiteAnalyticsComponent', () => {
   });
 
   it('lists pages with their limitations and opens page details', async () => {
-    load = jasmine.createSpy().and.resolveTo(pagesReport);
+    load = jasmine.createSpy().and.callFake(async (p: Record<string, string>) => {
+      if (p['view'] !== 'pages') throw new SiteAnalyticsError('X', 'Not needed');
+      return pagesReport;
+    });
     const { element, click } = await render();
     await click('Pages');
     expect(element.textContent).toContain('+50%');
@@ -84,11 +89,46 @@ describe('SiteAnalyticsComponent', () => {
     expect(load.calls.mostRecent().args[0]).toEqual({ view: 'page', range: '7d', path: '/tv' });
   });
 
+  it('opens on My Scholo with five tabs, and moves between weeks', async () => {
+    const day = (i: number) => ({ date: `2026-12-${22 + i}`, current: i + 1, prior: 2 });
+    const overview = {
+      ...pagesReport, view: 'overview', limitations: [], period: { start: '2026-12-22', end: '2026-12-28' }, previousPeriod: { start: '2026-12-15', end: '2026-12-21' },
+      data: {
+        totals: {
+          ...Object.fromEntries(['totalUsers', 'newUsers', 'sessions', 'views', 'keyEventRate'].map(k => [k, { current: null, prior: null }])),
+          activeUsers: { current: 17, prior: 12 }, engagementRate: { current: 0.5, prior: null }, engagementTime: { current: 40, prior: null }, keyEvents: { current: 0, prior: 0 },
+        },
+        trends: { activeUsers: [0, 1, 2, 3, 4, 5, 6].map(day), sessions: null, views: null }, audience: [{ name: 'returning', count: { current: 6, prior: 4 }, users: { current: 5, prior: 3 } }],
+        events: [], devices: [], channels: [], pages: [], moving: [], focus: [], technical: null, technicalPrior: null, technicalPages: [], technicalDevices: [], funnels: [],
+      },
+    } as unknown as SiteReport;
+    load = jasmine.createSpy().and.callFake(async (p: Record<string, string>) => {
+      if (p['view'] === 'overview') return overview;
+      throw new SiteAnalyticsError('X', 'Not needed');
+    });
+    const { element, click } = await render();
+    expect([...element.querySelectorAll('nav button')].map(b => b.textContent)).toEqual(['My Scholo', 'Pages', 'Acquisition', 'Focus & Health', 'More']);
+    expect(element.textContent).toContain('7 measured users — strongest day of the week.');
+    expect(element.textContent).toContain('Days before 30 Dec may include your own and test visits');
+    expect(element.textContent).toContain('3 this week (Mon–Sun)');
+    await click('Copy AI Prompt');
+    const prompt = (element.querySelector('dialog textarea') as HTMLTextAreaElement).value;
+    expect(prompt).toContain('"weeklyReport"');
+    expect(prompt).toContain('Traffic quality:');
+    element.querySelector('dialog')!.close();
+
+    load.calls.reset();
+    await click('← Previous week');
+    expect(load.calls.first().args[0]).toEqual({ view: 'overview', range: 'custom', start: '2026-12-15', end: '2026-12-21' });
+    await click('More');
+    expect(load.calls.mostRecent().args[0]).toEqual({ view: 'overview', range: '7d' });
+  });
+
   it('ignores a slow answer for a view that is no longer open', async () => {
     let finishFirst!: (r: SiteReport) => void;
     load = jasmine.createSpy().and.returnValues(new Promise(resolve => (finishFirst = resolve)), Promise.reject(new SiteAnalyticsError('X', 'Second failed')));
     const { element, click } = await render();
-    await click('Events');
+    await click('Pages');
     finishFirst(pagesReport);
     await Promise.resolve();
     expect(element.textContent).toContain('Second failed');
@@ -130,7 +170,7 @@ describe('SiteAnalyticsComponent', () => {
     load = jasmine.createSpy().and.rejectWith(new SiteAnalyticsError('NOT_CONFIGURED', 'Not connected'));
     workspace.and.resolveTo(down);
     const { element, click } = await render();
-    await click('Focus & health');
+    await click('Focus & Health');
     expect(element.textContent).toContain('Repair /tv');
     const select = element.querySelector('select[aria-label^="Status of"]') as HTMLSelectElement;
     select.value = 'In Progress';

@@ -1,9 +1,17 @@
 <nav class="tabs" aria-label="Site analytics views">
-  @for (tab of tabs; track tab.id) {
-    <button type="button" [class.on]="view() === tab.id" [attr.aria-current]="view() === tab.id ? 'page' : null" (click)="show(tab.id)">{{ tab.label }}</button>
+  @for (item of tabs; track item.id) {
+    <button type="button" [class.on]="tab() === item.id" [attr.aria-current]="tab() === item.id ? 'page' : null" (click)="show(item.view)">{{ item.label }}</button>
   }
 </nav>
+@if (tab() === 'more') {
+  <div class="filters" role="group" aria-label="More reports">
+    @for (item of moreViews; track item.id) {
+      <button type="button" class="btn-sm" [class]="isOpen(item.id) ? 'btn-primary' : 'btn-ghost'" [attr.aria-pressed]="isOpen(item.id)" (click)="show(item.id)">{{ item.label }}</button>
+    }
+  </div>
+}
 
+@if (view() !== 'my') {
 <div class="filters">
   @if (view() === 'changes') {
     <span class="meta grow">Each change is compared over its own dates.</span>
@@ -34,6 +42,7 @@
   }
   <button type="button" class="btn-primary prompt" [disabled]="loading()" (click)="openPrompt()">Copy AI Prompt</button>
 </div>
+}
 
 @if (error(); as e) {
   <div class="panel problem" role="alert">
@@ -52,6 +61,9 @@
 
 @if (workspace.error(); as e) { <p class="meta warn" role="alert">{{ workspace.data() ? 'Not saved.' : 'Statuses and changes are unavailable.' }} {{ e }}</p> }
 
+@if (view() === 'my') {
+  <ga-my-scholo (openPage)="openPage($event)" (openIssue)="follow($event)" (openView)="show($event)" (prompt)="openRequest($event)" (problem)="error.set($event)" />
+}
 @if (view() === 'changes') {
   <ga-changes [events]="changeEvents" [issue]="releaseFor()" (copy)="promptForChange($event)" />
 }
@@ -220,6 +232,14 @@
         <section class="panel"><h3>{{ block.label }}</h3><ga-table [rows]="d[block.key]" [columns]="sessionColumns" [compare]="comparing()" /></section>
       }
       <section class="panel"><h3>New and returning visitors</h3><ga-table [rows]="d.audience" [columns]="audienceColumns" [compare]="comparing()" /></section>
+      <details>
+        <summary>Devices, browsers and wider locations</summary>
+        <div class="content">
+          @for (block of visitorBlocks; track block.key) {
+            <section class="panel"><h3>{{ block.label }}</h3><ga-table [rows]="d[block.key]" [columns]="sessionColumns" [compare]="comparing()" /></section>
+          }
+        </div>
+      </details>
     }
 
     @if (journeys(); as d) { <ga-journeys [data]="d" /> }
